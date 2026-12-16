@@ -451,12 +451,97 @@ bool RemoveGameinfoLine(const GamePaths& paths, std::string* error) {
     return WriteFileAtomic(Widen(paths.gameinfo), Widen(paths.gameinfo + kGameinfoTempSuffix), cleaned, error);
 }
 
+LauncherConfig ReadConfig();
+
+std::string RecordingsFolder() {
+    std::string config = Env("XDG_CONFIG_HOME").empty() ? Env("HOME") + "/.config" : Env("XDG_CONFIG_HOME");
+    std::string dirs;
+    ReadFile(config + "/user-dirs.dirs", &dirs);
+    return LinuxRecordingsFolder(ReadConfig().recordings, Env("HOME"), dirs);
+}
+
+// A path in the folder that doesn't exist yet: name.mp4, else "name (2).mp4" and so on.
+std::string UnusedPath(const std::string& folder, const std::string& name) {
+    struct stat info;
+    size_t dot = name.find_last_of('.');
+    std::string stem = dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
+    std::string extension = stem.size() == name.size() ? "" : name.substr(dot);
+    std::string path = folder + "/" + name;
+    for (int i = 2; lstat(path.c_str(), &info) == 0; i++) {
+        path = folder + "/" + stem + " (" + std::to_string(i) + ")" + extension;
+    }
+    return path;
+}
+
+// Moves a file or folder; across drives (a Steam library on another disk) by copying, then removing the original.
+bool MoveTree(const std::string& from, const std::string& to, std::string* error) {
+    if (rename(from.c_str(), to.c_str()) == 0) {
+        return true;
+    }
+    if (errno != EXDEV) {
+        *error = strerror(errno);
+        return false;
+    }
+    if (IsDirectory(from)) {
+        if (mkdir(to.c_str(), 0755) != 0) {
+            *error = "can't create " + to;
+            return false;
+        }
+        for (const std::string& name : ListFolder(from)) {
+            if (!MoveTree(from + "/" + name, to + "/" + name, error)) {
+                return false;
+            }
+        }
+        return rmdir(from.c_str()) == 0 || (*error = "can't remove " + from, false);
+    }
+    return CopyFile(from, to, error) && (unlink(from.c_str()) == 0 || (*error = "can't remove " + from, false));
+}
+
+// The plugin saves startmovie recordings in the session folder's "movie", which the cleanup removes: they move out
+// first, as on Windows.
+bool SaveRecordings(const GamePaths& paths, std::string* error) {
+    std::string movie = paths.session + "/movie";
+    struct stat info;
+    if (lstat(movie.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) {
+        return true;
+    }
+    std::vector<std::string> recordings;
+    for (const std::string& name : ListFolder(movie)) {
+        if (lstat((movie + "/" + name).c_str(), &info) == 0 && !S_ISLNK(info.st_mode)) {
+            recordings.push_back(name);
+        }
+    }
+    if (recordings.empty()) {
+        return true;
+    }
+    std::string folder = RecordingsFolder();
+    if (!MakeFolders(folder, error)) {
+        return false;
+    }
+    std::string names;
+    for (const std::string& name : recordings) {
+        std::string target = UnusedPath(folder, name);
+        if (!MoveTree(movie + "/" + name, target, error)) {
+            return false;
+        }
+        names += (names.empty() ? "" : ", ") + target.substr(folder.size() + 1);
+    }
+    SayAs(kEventRecordings, "Saved the startmovie recording" + std::string(recordings.size() == 1 ? "" : "s") + " to " +
+                                folder + ": " + names + ".");
+    return true;
+}
+
 bool RestoreFolder(const GamePaths& paths) {
     std::string error;
     bool ok = true;
     if (!RemoveGameinfoLine(paths, &error)) {
         SayAs(kEventNotClean, "The HUD couldn't be removed from " + paths.gameinfo + ": " + error);
         ok = false;
+    }
+    if (!SaveRecordings(paths, &error)) {
+        SayAs(kEventNotClean, "Couldn't save the startmovie recordings in " + paths.session + "/movie (" + error +
+                                  "). They stay there, and hud-launcher tries again the next time it starts.");
+        return false;
     }
     if (!RemoveTree(paths.session)) {
         SayAs(kEventNotClean, "The HUD couldn't be removed: " + paths.session + " stays.");
@@ -813,7 +898,7 @@ void SaySummary(const std::string& historyFile, const FollowChoice& follow, cons
 // --- Command line -----------------------------------------------------------------------------------------------
 
 struct Options {
-    enum class Mode { Session, Restore, Settings, Help, Version } mode = Mode::Session;
+    enum class Mode { Session, Restore, Settings, GameFolder, Help, Version } mode = Mode::Session;
     std::string demo;
     std::string game;
     std::string player;
@@ -840,7 +925,11 @@ void PrintUsage() {
         "  --events         For the window: each line tagged with its kind; stdin takes stop.\n"
         "  -- <options>     Passed to CS2, e.g. -- -sw -width 1600 -height 900.\n"
         "\n"
-        "Defaults can go in %s/hud-launcher.ini (game, player).\n"
+        "  --game-folder    Print the CS2 folder and exit.\n"
+        "\n"
+        "Defaults can go in %s/hud-launcher.ini (game, player, recordings).\n"
+        "Recordings made with startmovie are moved to Videos/cs-demo-ui when CS2 closes (\"recordings\" in the .ini\n"
+        "changes the folder).\n"
         "Steam must be running. CS2 runs with -insecure: VAC servers can't be joined until it's started from Steam.\n",
         ConfigFolder().c_str());
 }
@@ -861,6 +950,8 @@ Options ParseOptions(int argc, char** argv) {
             options.mode = Options::Mode::Restore;
         } else if (argument == "--settings") {
             options.mode = Options::Mode::Settings;
+        } else if (argument == "--game-folder") {
+            options.mode = Options::Mode::GameFolder;
         } else if (argument == "--events") {
             options.events = true;
         } else if (argument == "--wait") {
@@ -1005,7 +1096,9 @@ int Run(int argc, char** argv) {
         PrintUsage();
         return options.mode == Options::Mode::Help ? 0 : 1;
     }
-    Say("hud-launcher " HUD_VERSION " (Linux)");
+    if (options.mode != Options::Mode::GameFolder) {
+        Say("hud-launcher " HUD_VERSION " (Linux)");
+    }
     if (options.mode == Options::Mode::Version) {
         return 0;
     }
@@ -1032,6 +1125,10 @@ int Run(int argc, char** argv) {
     }
     if (options.mode == Options::Mode::Settings) {
         return OpenSettings(paths);
+    }
+    if (options.mode == Options::Mode::GameFolder) {
+        printf("%s\n", paths.root.c_str());
+        return 0;
     }
     if (IsRunning("cs2")) {
         if (!options.wait) {

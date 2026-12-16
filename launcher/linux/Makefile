@@ -3,6 +3,7 @@
 
 CXX ?= g++
 CXXFLAGS = -std=c++17 -O2 -Wall -Wno-switch -Wno-unknown-pragmas -DNDEBUG -DHUD_VERSION='"$(VERSION)"'
+LDFLAGS ?=
 VERSION ?= $(shell git -C ../.. describe --tags --always 2>/dev/null || echo dev)-linux
 
 PLUGIN = ../../plugin/cs2-server-plugin
@@ -40,7 +41,7 @@ OUT = ../../out/linux/cs-demo-ui
 all: $(TARGET)
 
 $(TARGET): $(SRC_FILES) $(wildcard ../core/*.h ../../shared/*.h)
-	$(CXX) $(CXXFLAGS) $(INCLUDE_DIRS) -o $@ $(SRC_FILES)
+	$(CXX) $(CXXFLAGS) $(INCLUDE_DIRS) -o $@ $(SRC_FILES) -pthread $(LDFLAGS)
 
 package: $(TARGET)
 	$(MAKE) -C ../window

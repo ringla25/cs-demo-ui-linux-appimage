@@ -5,16 +5,20 @@ not ported.
 
 ## Build and install
 
-Needs docker, make, g++ and SDL3.
+Users take the AppImage from the releases page ([README](../README.md#install)). From source, with the compiler, Go,
+SDL3 and the Vulkan headers of the system (the README lists the packages), no Docker:
 
 ```sh
 tools/build-linux.sh --install
 ```
 
-It builds into `out/linux/cs-demo-ui/`, adds cs-demo-ui to the app menu as the app for `.dem` files, and links
-`~/.local/bin/cs-demo-ui` and `~/.local/bin/hud-launcher`. Open cs-demo-ui and drop a demo on it, or open a `.dem`
-file. From a terminal, `hud-launcher <demo.dem>` does the same without the window (`hud-launcher --help`).
-After a crash, the window's Clean up (or `hud-launcher --restore`, or the next start) removes the HUD.
+It builds into `out/linux/cs-demo-ui/`, adds cs-demo-ui to the app menu as the app for `.dem` files
+(`tools/linux-desktop.sh`), and links `~/.local/bin/cs-demo-ui` and `~/.local/bin/hud-launcher`. `--uninstall` removes
+that.
+
+The AppImage: `tools/appimage.sh <version>` in the Steam Runtime sniper SDK image (the command is in the script).
+`release-linux.yml` runs it on a `linux-v*` tag, checks the result with `tests/linux/launcher_check.sh`, and publishes
+it with `SHA256SUMS.txt` and a build attestation.
 
 ## How it works
 
@@ -34,13 +38,26 @@ After a crash, the window's Clean up (or `hud-launcher --restore`, or the next s
   enable the layer (as CS Demo Manager does), waits for CS2 to close, removes everything and prints the summary.
   State lives in `$XDG_STATE_HOME/cs-demo-ui` (`~/.local/state/cs-demo-ui`), settings in
   `~/.config/cs-demo-ui/hud-launcher.ini`.
-- **Runtime.** CS2 runs in Steam's sniper container (glibc 2.31), so the plugin and the layer build in the sniper SDK
-  image (`make build-sniper`). A host build loads only if the host's glibc is as old.
+- **Runtime.** CS2 runs in Steam's sniper container. Its libraries are sniper's (glibc 2.31) unless the host has
+  newer ones, which it then takes from the host: so a build with the host's compiler loads on that host, and the
+  AppImage, built in the sniper SDK image, everywhere. `tools/appimage.sh` refuses a binary that needs a glibc newer
+  than 2.31, links the C++ runtime statically, and builds SDL3 into the window so that it loads X11, Wayland and
+  D-Bus only when it opens: the window needs nothing from the system beyond libc and libGL.
+- **AppImage.** One file holds the window, hud-launcher, hud-history, the plugin and the layer. `AppRun` opens the
+  window, or takes `--install`/`--uninstall` (the menu entry, the `.dem` association and the `cs-demo-ui` and `hud-launcher`
+  commands in `~/.local/bin`) and `--launcher <options>`
+  (hud-launcher). hud-launcher copies the plugin and the layer into CS2's folder, so CS2 never loads anything from
+  the AppImage's mount.
+- **Recordings.** `startmovie` writes into `cs_demo_ui/movie`, which the cleanup removes: hud-launcher first moves
+  them to `recordings` in hud-launcher.ini or the XDG Videos folder's `cs-demo-ui`, as on Windows
+  (`LinuxRecordingsFolder`), copying across drives.
 
 ## Checks
 
 - `make -C tests`: the unit tests on Linux under ASan and UBSan (the Windows launcher's own tests stay out).
-- `hud-launcher --events /etc/hostname` prints `refused` and exits: the window's whole path without CS2.
+- `tests/linux/launcher_check.sh [folder or AppImage]`: hud-launcher from start to end without CS2, on a made-up
+  Steam, CS2 and Steam Linux Runtime: the events the window gets, what CS2 would load, the cleanup, recordings,
+  leftovers after a crash and refusals. A few seconds.
 - `nm -u libserver.so` lists nothing beyond `libtier0.so` and the C++ runtime: a missing symbol fails at load, not
   at link.
 - In game: the panel shows, and the plugin log (`game/bin/linuxsteamrt64/csdm.log`) and the layer log

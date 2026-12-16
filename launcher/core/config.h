@@ -12,6 +12,10 @@ struct LauncherConfig {
 
 LauncherConfig ParseLauncherConfig(const std::string& text);
 
+// Linux: where startmovie recordings go. "recordings" from hud-launcher.ini (a leading ~/ is the home folder), else
+// cs-demo-ui in the Videos folder that userDirs (the text of ~/.config/user-dirs.dirs) names, else in ~/Videos.
+std::string LinuxRecordingsFolder(const std::string& configured, const std::string& home, const std::string& userDirs);
+
 constexpr uint64_t kSteamId64Base = 76561197960265728ULL;
 
 enum class FollowMode { Auto, Off, Player };

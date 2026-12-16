@@ -497,6 +497,20 @@ static void PickDemo() {
     if (!g_recent.empty()) {
         std::string last = Narrow(g_recent[0]);
         folder = last.substr(0, last.find_last_of('/') + 1);
+    } else if (FILE* pipe =
+                   popen(("'" + ExecutableFolder() + "/hud-launcher' --game-folder 2>/dev/null").c_str(), "r")) {
+        // At first, where CS2 saves the demos of your matches.
+        char line[4096];
+        std::string root = fgets(line, sizeof(line), pipe) != nullptr ? line : "";
+        pclose(pipe);
+        while (!root.empty() && (root.back() == '\n' || root.back() == '\r')) {
+            root.pop_back();
+        }
+        struct stat info;
+        std::string replays = root + "/game/csgo/replays/";
+        if (!root.empty() && stat(replays.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) {
+            folder = replays;
+        }
     }
     SDL_ShowOpenFileDialog(OnPicked, nullptr, g_window, kFilters, 2, folder.empty() ? nullptr : folder.c_str(), false);
 }
@@ -527,15 +541,17 @@ static void CopyLog() {
 }
 
 static std::string RecordingsFolder() {
-    std::string text;
+    std::string text, dirs;
+    LauncherConfig config;
     if (ReadText(ConfigFolder() + "/hud-launcher.ini", &text)) {
-        LauncherConfig config = ParseLauncherConfig(text);
-        if (!config.recordings.empty()) {
-            return Narrow(FullPath(Widen(config.recordings)));
-        }
+        config = ParseLauncherConfig(text);
     }
     const char* home = getenv("HOME");
-    return std::string(home != nullptr ? home : "") + "/Videos/cs-demo-ui";
+    const char* xdg = getenv("XDG_CONFIG_HOME");
+    std::string configHome =
+        xdg != nullptr && *xdg != '\0' ? xdg : std::string(home != nullptr ? home : "") + "/.config";
+    ReadText(configHome + "/user-dirs.dirs", &dirs);
+    return LinuxRecordingsFolder(config.recordings, home != nullptr ? home : "", dirs);
 }
 
 static void BackToReady() {

@@ -85,3 +85,26 @@ std::string FormatFollow(const FollowSetting& setting) {
     }
     return "";
 }
+
+std::string LinuxRecordingsFolder(const std::string& configured, const std::string& home, const std::string& userDirs) {
+    if (configured.rfind("~/", 0) == 0) {
+        return home + configured.substr(1);
+    }
+    if (!configured.empty()) {
+        return configured;
+    }
+    std::string videos = home + "/Videos";
+    size_t at = userDirs.find("XDG_VIDEOS_DIR=\"");
+    if (at != std::string::npos) {
+        at += 16;
+        size_t end = userDirs.find('"', at);
+        std::string value = userDirs.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        if (value.rfind("$HOME", 0) == 0) {
+            value = home + value.substr(5);
+        }
+        if (!value.empty() && value[0] == '/') {
+            videos = value;
+        }
+    }
+    return videos + "/cs-demo-ui";
+}

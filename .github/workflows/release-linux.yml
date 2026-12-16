@@ -1,0 +1,87 @@
+name: release-linux
+
+# The Linux release: cs-demo-ui-x86_64.AppImage, built in CS2's Steam Runtime (tools/appimage.sh), checked without
+# CS2 (tests/linux/launcher_check.sh), with SHA256SUMS.txt and a build attestation. Starts on a linux-v* tag, or by
+# hand with a version, which then becomes the tag.
+on:
+  push:
+    tags: ['linux-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without linux-v, e.g. 1.17.2-1'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      SNIPER: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then version=$INPUT_VERSION; else version=${GITHUB_REF_NAME#linux-v}; fi
+          case "$version" in
+            *[!0-9A-Za-z.-]*|'') echo "bad version: $version" >&2; exit 1 ;;
+          esac
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: The plugin's libraries
+        run: git submodule update --init --depth 1 -- plugin/cs2-server-plugin/deps
+
+      - name: hud-history
+        working-directory: tools/history
+        run: |
+          GOTOOLCHAIN=$(sed -n 's/^go_toolchain *= *//p' ../pins.txt) CGO_ENABLED=0 \
+            go build -trimpath -ldflags='-s -w' -o ../../out/linux/hud-history .
+
+      - name: AppImage, in the Steam Runtime
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -e HUD_HISTORY=out/linux/hud-history "$SNIPER" sh -c \
+            "apt-get update -qq && apt-get install -y -qq libvulkan-dev >/dev/null && tools/appimage.sh '$VERSION-linux'"
+          sudo chown -R "$(id -u):$(id -g)" out static plugin
+
+      - name: Check the launcher without CS2
+        run: tests/linux/launcher_check.sh out/cs-demo-ui-x86_64.AppImage
+
+      - name: Checksums
+        working-directory: out
+        run: sha256sum cs-demo-ui-x86_64.AppImage > SHA256SUMS.txt
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/cs-demo-ui-x86_64.AppImage
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cs-demo-ui-linux
+          path: |
+            out/cs-demo-ui-x86_64.AppImage
+            out/SHA256SUMS.txt
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="linux-v$VERSION"
+          gh release create "$tag" out/cs-demo-ui-x86_64.AppImage out/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "cs-demo-ui $VERSION for Linux" \
+            --notes "Download cs-demo-ui-x86_64.AppImage, make it executable and open it. How: see the README."

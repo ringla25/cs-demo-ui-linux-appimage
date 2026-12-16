@@ -201,6 +201,20 @@ TEST_CASE("hud-launcher.ini") {
     CHECK(ParseLauncherConfig("csgo = D:\\csgo legacy").game.empty());
 }
 
+TEST_CASE("Linux recordings folder") {
+    CHECK(LinuxRecordingsFolder("", "/home/a", "") == "/home/a/Videos/cs-demo-ui");
+    CHECK(LinuxRecordingsFolder("~/clips", "/home/a", "") == "/home/a/clips");
+    CHECK(LinuxRecordingsFolder("/mnt/clips", "/home/a", "") == "/mnt/clips");
+    std::string dirs =
+        "# "
+        "user-dirs\nXDG_MUSIC_DIR=\"$HOME/Muzika\"\nXDG_VIDEOS_DIR=\"$HOME/"
+        "\xD0\x92\xD0\xB8\xD0\xB4\xD0\xB5\xD0\xBE\"\n";
+    CHECK(LinuxRecordingsFolder("", "/home/a", dirs) == "/home/a/\xD0\x92\xD0\xB8\xD0\xB4\xD0\xB5\xD0\xBE/cs-demo-ui");
+    CHECK(LinuxRecordingsFolder("", "/home/a", "XDG_VIDEOS_DIR=\"/data/video\"\n") == "/data/video/cs-demo-ui");
+    // A relative or broken value: the default.
+    CHECK(LinuxRecordingsFolder("", "/home/a", "XDG_VIDEOS_DIR=\"video\"\n") == "/home/a/Videos/cs-demo-ui");
+}
+
 TEST_CASE("history cache: one file per demo version, the newest few kept") {
     const std::wstring demo = L"C:\\demos\\furia-vs-natus-vincere-m1-ancient.dem";
     const std::string reader = "2989ded44360a1f1108d529cb1ed5396f2942e51092227be776047985ea70103";

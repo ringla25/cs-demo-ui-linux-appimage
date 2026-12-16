@@ -15,3 +15,11 @@ wasi_sdk_sha256_arm64_linux = 47fccad8b2498f2239e05e1115c3ffc652bf37e7de2f88fb64
 wasi_sdk_sha256_x86_64_windows = ebd4868f95a6e764bf29283e3bdf54df0df3902a29737176da9c17da218b939b
 wasi_sdk_sha256_x86_64_macos = 55e3ff3fee1a15678a16eeccba0129276c9f6be481bc9c283e7f9f65bf055c11
 wasi_sdk_sha256_arm64_macos = e1e529ea226b1db0b430327809deae9246b580fa3cae32d31c82dfe770233587
+
+# The Linux AppImage (tools/appimage.sh): SDL3, built into the window, and the tool and runtime that pack it.
+sdl3 = 3.4.22
+sdl3_sha256 = 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+appimagetool = 1.9.1
+appimagetool_sha256 = ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+appimage_runtime = 20251108
+appimage_runtime_sha256 = 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d

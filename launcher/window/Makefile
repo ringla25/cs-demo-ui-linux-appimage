@@ -5,7 +5,10 @@ VERSION ?= $(shell git -C ../.. describe --tags --always 2>/dev/null || echo dev
 CXXFLAGS = -std=c++17 -O2 -Wall -Wno-switch -Wno-unknown-pragmas -DNDEBUG -DIMGUI_USE_WCHAR32 \
 		   -DHUD_VERSION='"$(VERSION)"' -DHUD_FONTS_DIR=$(abspath ../../fonts/saira-semi-condensed) \
 		   $(shell pkg-config --cflags sdl3)
-LIBS = $(shell pkg-config --libs sdl3) -lGL -ldl
+# tools/appimage.sh links SDL3 in by setting SDL_LIBS to its static library.
+SDL_LIBS ?= $(shell pkg-config --libs sdl3)
+LIBS = $(SDL_LIBS) -lGL -ldl -pthread
+LDFLAGS ?=
 
 PLUGIN = ../../plugin/cs2-server-plugin
 IMGUI = $(PLUGIN)/deps/imgui
@@ -25,7 +28,7 @@ TARGET = cs-demo-ui
 all: $(TARGET)
 
 $(TARGET): $(SRC_FILES) $(wildcard *.h ../core/*.h ../../shared/*.h)
-	$(CXX) $(CXXFLAGS) $(INCLUDE_DIRS) -o $@ $(SRC_FILES) $(LIBS)
+	$(CXX) $(CXXFLAGS) $(INCLUDE_DIRS) -o $@ $(SRC_FILES) $(LIBS) $(LDFLAGS)
 
 clean:
 	rm -f $(TARGET)
