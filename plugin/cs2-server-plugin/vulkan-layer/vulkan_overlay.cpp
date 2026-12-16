@@ -18,6 +18,7 @@
 #include "../ui/voice_indicator_panel.h"
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
+#include "imgui_internal.h"
 #include "log.h"
 
 static char gameDirectory[1024] = {};
@@ -209,6 +210,15 @@ struct SwapchainResources {
 
 // Guards everything below. Presents come from the render thread, swapchain and device destruction from the main thread.
 static std::mutex overlayMutex;
+
+// cs-demo-ui: the plugin's HUD draws itself into this layer's ImGui frame, with its own copy of the same ImGui, so the
+// HUD code is the one the Windows build runs. Set and cleared under overlayMutex, which the render thread holds while
+// it draws, so a plugin that unloads never has a call in flight.
+typedef void (*HudLoadFontsFn)(void* imguiContext, const char* gameDirectory);
+typedef void (*HudDrawFn)(void* imguiContext, float width, float height);
+static HudLoadFontsFn hudLoadFonts = NULL;
+static HudDrawFn hudDraw = NULL;
+static bool areHudFontsLoaded = false;
 static DeviceData* overlayDeviceData = NULL;
 static SwapchainResources overlayResources = {};
 static bool isImGuiContextCreated = false;
@@ -616,6 +626,11 @@ static void LoadFontOnce() {
 
 static void BuildFrame(const SwapchainInfo& info) {
     LoadFontOnce();
+    // After the layer's font, so that one stays ImGui's default.
+    if (hudLoadFonts != NULL && !areHudFontsLoaded && hasGameDirectory) {
+        areHudFontsLoaded = true;
+        hudLoadFonts(ImGui::GetCurrentContext(), gameDirectory);
+    }
 
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)info.extent.width, (float)info.extent.height);
@@ -627,7 +642,11 @@ static void BuildFrame(const SwapchainInfo& info) {
     imguiWantsMouse = io.WantCaptureMouse;
     imguiWantsTextInput = io.WantTextInput;
 
-    if (isOverlayVisible && isPlaybackInProgress) {
+    if (hudDraw != NULL) {
+        // The HUD hides itself outside playback and publishes its own panel rects for the plugin's mouse handling.
+        hudDraw(ImGui::GetCurrentContext(), io.DisplaySize.x, io.DisplaySize.y);
+        panelRectWidth = 0.f;
+    } else if (isOverlayVisible && isPlaybackInProgress) {
         ButtonsPanelState state = {};
         state.buttons = pressedButtons;
         state.speed = spectatedPlayerSpeed;
@@ -1248,6 +1267,27 @@ CSDM_LAYER_EXPORT void CsdmOverlaySetGameDirectory(const char* directory) {
 
     snprintf(gameDirectory, sizeof(gameDirectory), "%s", directory);
     hasGameDirectory = true;
+}
+
+// cs-demo-ui: registers the HUD's callbacks, or clears them with NULL. Refused, returning 0, when the plugin's ImGui
+// isn't this layer's: the two share one ImGui context.
+CSDM_LAYER_EXPORT int CsdmOverlaySetHud(int imguiVersion, size_t contextSize, size_t ioSize, HudLoadFontsFn loadFonts,
+                                        HudDrawFn draw) {
+    bool isSameImGui =
+        imguiVersion == IMGUI_VERSION_NUM && contextSize == sizeof(ImGuiContext) && ioSize == sizeof(ImGuiIO);
+    std::lock_guard<std::mutex> lock(overlayMutex);
+    if (!isSameImGui || loadFonts == NULL || draw == NULL) {
+        hudLoadFonts = NULL;
+        hudDraw = NULL;
+        if (!isSameImGui) {
+            LayerLog("HUD: the plugin was built with another ImGui (%d) than this layer (%d), the HUD isn't drawn",
+                     imguiVersion, IMGUI_VERSION_NUM);
+        }
+        return isSameImGui ? 1 : 0;
+    }
+    hudLoadFonts = loadFonts;
+    hudDraw = draw;
+    return 1;
 }
 
 CSDM_LAYER_EXPORT void CsdmOverlaySetVisible(int isVisible) { isOverlayVisible = isVisible != 0; }

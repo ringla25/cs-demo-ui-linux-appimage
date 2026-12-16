@@ -17,5 +17,16 @@ bool CreateFolderTree(const std::wstring& path, std::string* error);
 
 bool WriteFileAtomic(const std::wstring& path, const std::wstring& tempPath, const std::string& bytes,
                      std::string* error);
+// A path as the C library opens it: wide on Windows, UTF-8 bytes elsewhere.
+#ifdef _WIN32
+inline const wchar_t* HudPathArg(const std::wstring& path) { return path.c_str(); }
+#else
+struct HudNarrowPath {
+    std::string bytes;
+    operator const char*() const { return bytes.c_str(); }
+};
+inline HudNarrowPath HudPathArg(const std::wstring& path) { return {Narrow(path)}; }
+#endif
+
 bool WriteNewFileAtomic(const std::wstring& path, const std::wstring& tempPath, const std::string& bytes,
                         bool* alreadyThere, std::string* error);

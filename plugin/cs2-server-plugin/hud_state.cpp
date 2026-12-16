@@ -568,7 +568,7 @@ static void UpdateHistoryFile(int tick) {
         }
         historyFilePollFrames = 0;
         std::string error;
-        if (!historyFile.Open(historyFilePath.c_str(), &error)) {
+        if (!historyFile.Open(HudPathArg(historyFilePath), &error)) {
             if (error != historyFileError && error != HudHistoryFile::kNotOpened) {
                 Log("HUD: history file not used: %s", error.c_str());
             }

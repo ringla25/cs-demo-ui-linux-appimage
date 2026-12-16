@@ -210,6 +210,21 @@ void GetButtonsOverlayPosition(float* fractionX, float* fractionY) {
 
 #include <cstdint>
 
+#ifdef HUD_MINIMAL
+// cs-demo-ui: as on Windows, the HUD's panels take this panel's place and its mouse input (hud_overlay.h). The layer
+// calls the HUD back to draw it into its ImGui frame.
+#include "hud_fonts.h"
+#include "hud_overlay.h"
+#include "imgui.h"
+#include "imgui_internal.h"
+
+typedef void (*HudLoadFontsFn)(void* imguiContext, const char* gameDirectory);
+typedef void (*HudDrawFn)(void* imguiContext, float width, float height);
+typedef int (*OverlaySetHudFn)(int imguiVersion, size_t contextSize, size_t ioSize, HudLoadFontsFn loadFonts,
+                               HudDrawFn draw);
+static OverlaySetHudFn layerSetHud = NULL;
+#endif
+
 typedef void (*OverlaySetVisibleFn)(int isVisible);
 typedef void (*OverlaySetPressedButtonsFn)(uint64_t buttons);
 typedef void (*OverlaySetSpeedFn)(float speed);
@@ -279,6 +294,9 @@ static void MovePanelTo(float x, float y, float panelWidth, float panelHeight, f
 }
 
 bool ButtonsOverlayHandleMouseDown(float x, float y) {
+#ifdef HUD_MINIMAL
+    return isOverlayVisible && HudOverlayMouseDown(x, y);
+#endif
     if (!isOverlayVisible || !IsPointInPanel(x, y)) {
         return false;
     }
@@ -295,6 +313,9 @@ bool ButtonsOverlayHandleMouseDown(float x, float y) {
 }
 
 bool ButtonsOverlayHandleMouseMove(float x, float y, bool isLeftButtonHeld) {
+#ifdef HUD_MINIMAL
+    return HudOverlayMouseMove(x, y, isLeftButtonHeld);
+#endif
     if (!isDraggingPanel) {
         return false;
     }
@@ -315,6 +336,9 @@ bool ButtonsOverlayHandleMouseMove(float x, float y, bool isLeftButtonHeld) {
 }
 
 bool ButtonsOverlayHandleMouseUp(float x, float y) {
+#ifdef HUD_MINIMAL
+    return HudOverlayMouseUp(x, y);
+#endif
     if (!isDraggingPanel) {
         return false;
     }
@@ -325,13 +349,67 @@ bool ButtonsOverlayHandleMouseUp(float x, float y) {
     return true;
 }
 
-void ButtonsOverlayCancelDrag() { isDraggingPanel = false; }
+void ButtonsOverlayCancelDrag() {
+    isDraggingPanel = false;
+#ifdef HUD_MINIMAL
+    HudOverlayCancelDrag();
+#endif
+}
+
+bool ButtonsOverlayHandleMouseWheel(float x, float y, float notches) {
+#ifdef HUD_MINIMAL
+    return isOverlayVisible && HudOverlayMouseWheel(x, y, notches);
+#else
+    (void)x;
+    (void)y;
+    (void)notches;
+    return false;
+#endif
+}
+
+#ifdef HUD_MINIMAL
+static void HudLoadFontsFromLayer(void* imguiContext, const char* directory) {
+    ImGui::SetCurrentContext((ImGuiContext*)imguiContext);
+    HudLoadFonts(directory);
+}
+
+// Runs on the render thread with the layer's lock held, like the D3D11 Present hook on Windows.
+static void HudDrawFromLayer(void* imguiContext, float width, float height) {
+    ImGui::SetCurrentContext((ImGuiContext*)imguiContext);
+    HudOverlayDrawFrame(width, height, isOverlayVisible && isPlaybackActive);
+    ImGui::SetCurrentContext(NULL);
+}
+
+static void ConnectHud(void* layerLib) {
+    layerSetHud = (OverlaySetHudFn)dlsym(layerLib, "CsdmOverlaySetHud");
+    if (layerSetHud == NULL) {
+        Log("HUD: the Vulkan layer loaded in the game has no HUD support, the panel isn't drawn");
+        return;
+    }
+    if (!layerSetHud(IMGUI_VERSION_NUM, sizeof(ImGuiContext), sizeof(ImGuiIO), &HudLoadFontsFromLayer,
+                     &HudDrawFromLayer)) {
+        Log("HUD: the Vulkan layer was built with another ImGui, the panel isn't drawn");
+        layerSetHud = NULL;
+    }
+}
+#endif
 
 void ButtonsOverlayUpdateHighlight(bool isMouseUsable, float x, float y) {
+#ifdef HUD_MINIMAL
+    (void)isMouseUsable;
+    (void)x;
+    (void)y;
+    return;
+#endif
     SetPanelHighlighted(isMouseUsable && IsPointInPanel(x, y));
 }
 
 bool ButtonsOverlayIsMouseBusy(float x, float y) {
+#ifdef HUD_MINIMAL
+    (void)x;
+    (void)y;
+    return HudOverlayIsMouseBusy(isOverlayVisible);
+#endif
     if (isDraggingPanel) {
         return true;
     }
@@ -358,6 +436,10 @@ bool ButtonsOverlayConnectLayer(void* layerLib) {
         return false;
     }
 
+#ifdef HUD_MINIMAL
+    ConnectHud(layerLib);
+#endif
+
     // The layer starts hidden and empty, so replay everything set before it was connected.
     PushPanelPositionToLayer();
     layerSetPressedButtons(pressedButtons);
@@ -368,6 +450,12 @@ bool ButtonsOverlayConnectLayer(void* layerLib) {
 }
 
 void ButtonsOverlayDisconnectLayer() {
+#ifdef HUD_MINIMAL
+    if (layerSetHud != NULL) {
+        layerSetHud(IMGUI_VERSION_NUM, sizeof(ImGuiContext), sizeof(ImGuiIO), NULL, NULL);
+        layerSetHud = NULL;
+    }
+#endif
     if (layerSetVisible != NULL) {
         layerSetVisible(0);
     }

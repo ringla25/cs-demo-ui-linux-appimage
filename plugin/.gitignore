@@ -3,3 +3,6 @@
 Debug/
 Release/
 *.dll
+cs2-server-plugin/obj/
+*.so
+cs2-server-plugin/obj-sniper/

@@ -17,6 +17,9 @@ CXXFLAGS =  -std=c++17 \
 DEV_COMMANDS ?= 0
 ifeq ($(DEV_COMMANDS),1)
 CXXFLAGS += -DCSDM_DEV_COMMANDS=1 -g
+else
+# cs-demo-ui: as the Windows release build, which the HUD's per-frame cost is measured on.
+CXXFLAGS += -O2 -DNDEBUG
 endif
 
 INCLUDE_DIRS =  -I. \
@@ -29,6 +32,14 @@ INCLUDE_DIRS =  -I. \
 				-I./deps/s2sdk/game/shared \
 				-I./protobuf \
 				-I./deps/s2sdk/thirdparty/protobuf-3.21.8/src
+
+# cs-demo-ui's HUD, as hud.props adds it on Windows. HUD_MINIMAL=0 builds upstream's plugin.
+HUD_MINIMAL ?= 1
+ifeq ($(HUD_MINIMAL),1)
+# The HUD draws into the Vulkan layer's ImGui context with this library's own ImGui: both must be built the same way.
+CXXFLAGS += -DHUD_MINIMAL=1 -DIMGUI_USE_WCHAR32 -DHUD_FONTS_DIR=$(abspath ../../fonts/saira-semi-condensed)
+INCLUDE_DIRS += -I../../shared -I./deps/imgui
+endif
 
 LIB_DIRS = -L./deps/s2sdk/lib/linux64 -L./deps/s2sdk/lib/linux64/release
 LIBS = -ldl -ltier0 -lprotobuf -lpthread
@@ -119,7 +130,51 @@ SRC_FILES = main.cpp \
 			./deps/s2sdk/tier0_perproject/convar.cpp \
 			$(PROTOBUF_FILES)
 
+ifeq ($(HUD_MINIMAL),1)
+# hud.props: the HUD's sources, with the Windows-only ones swapped for their Linux versions, and no websocket.
+HUD_SRC_FILES = $(filter-out hud_fonts.cpp hud_memory_probe.cpp hud_fonts_linux.cpp hud_memory_probe_linux.cpp,\
+					$(wildcard hud_*.cpp)) \
+				hud_fonts_linux.cpp \
+				hud_memory_probe_linux.cpp \
+				../../shared/gameinfo_session.cpp \
+				../../shared/text.cpp \
+				../../shared/posix_files.cpp
+IMGUI_SRC_FILES = ./deps/imgui/imgui.cpp \
+				  ./deps/imgui/imgui_draw.cpp \
+				  ./deps/imgui/imgui_tables.cpp \
+				  ./deps/imgui/imgui_widgets.cpp
+SRC_FILES := $(filter-out websocket.cpp ./deps/easywsclient/easywsclient.cpp,$(SRC_FILES)) $(HUD_SRC_FILES)
+endif
+
+OBJ_DIR ?= obj
+# Objects mirror the sources under obj/, with ../ as up/ and without a leading ./.
+OBJ_FILES = $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(subst ../,up/,$(patsubst ./%,%,$(filter %.cpp,$(SRC_FILES)))))
+PROTOBUF_OBJ_FILES = $(patsubst %.cc,$(OBJ_DIR)/%.o,$(patsubst ./%,%,$(PROTOBUF_FILES)))
+IMGUI_OBJ_FILES = $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(patsubst ./%,%,$(IMGUI_SRC_FILES)))
+
+$(OBJ_DIR)/up/up/%.o: ../../%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(INCLUDE_DIRS) -MMD -c -o $@ $<
+
+# Hidden, optimized and without asserts like the layer's copy: an ImGui assert would abort the game.
+$(OBJ_DIR)/deps/imgui/%.o: deps/imgui/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -O2 -DNDEBUG -fvisibility=hidden $(INCLUDE_DIRS) -c -o $@ $<
+
+$(OBJ_DIR)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(INCLUDE_DIRS) -MMD -c -o $@ $<
+
+$(OBJ_DIR)/%.o: %.cc
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(INCLUDE_DIRS) -c -o $@ $<
+
+-include $(OBJ_FILES:.o=.d)
+
 TARGET = libserver.so
+
+$(TARGET): $(OBJ_FILES) $(PROTOBUF_OBJ_FILES) $(IMGUI_OBJ_FILES)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIB_DIRS) -Wl,--start-group $(LIBS) -Wl,--end-group
 
 # Vulkan layer drawing the overlays on Linux, see vulkan-layer/. It is a separate library because the Vulkan loader
 # loads it when the game creates its instance, long before the game loads the plugin. It doesn't link the loader,
@@ -174,7 +229,11 @@ FORMAT_FILES = $(shell find . \( -path ./deps -o -path ./protobuf \) -prune -o -
 CLANG_FORMAT_VERSION = 23
 CLANG_FORMAT ?= $(firstword $(shell command -v clang-format-$(CLANG_FORMAT_VERSION) 2>/dev/null) clang-format)
 
-.PHONY: build build-sniper vulkan-layer format .clean
+.PHONY: build build-sniper vulkan-layer format .clean clean
+
+# The objects survive build, so a rebuild compiles only what changed.
+clean: .clean
+	rm -rf $(OBJ_DIR)
 
 .clean:
 	rm -f $(TARGET)
@@ -186,12 +245,14 @@ build:
 	# The libraries go after the sources: static archives (libprotobuf.a) only provide symbols to objects listed before
 	# them, and a shared build doesn't report the missing symbols, the .so fails to load at runtime instead.
 	# --start-group/--end-group lets the libraries resolve each other in any order.
-	$(CXX) $(CXXFLAGS) -o $(TARGET) $(INCLUDE_DIRS) $(SRC_FILES) $(LIB_DIRS) -Wl,--start-group $(LIBS) -Wl,--end-group
+	@"$(MAKE)" $(TARGET)
+	@mkdir -p ../../static/cs2
 	mv $(TARGET) ../../static/cs2/$(TARGET)
 	@"$(MAKE)" vulkan-layer
 
 vulkan-layer:
 	$(CXX) $(VULKAN_LAYER_CXXFLAGS) -o $(VULKAN_LAYER_TARGET) $(VULKAN_LAYER_INCLUDE_DIRS) $(VULKAN_LAYER_SRC_FILES) $(VULKAN_LAYER_LIBS)
+	@mkdir -p ../../static/cs2
 	mv $(VULKAN_LAYER_TARGET) ../../static/cs2/$(VULKAN_LAYER_TARGET)
 
 format:
@@ -209,8 +270,10 @@ format:
 SNIPER_SDK_IMAGE = registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
 
 build-sniper:
+	# cs-demo-ui: the whole repository is mounted, the HUD needs ../../shared and ../../fonts. Objects go to their own
+	# folder so they never mix with a host build's.
 	docker run --rm \
 		--volume "$(abspath $(CURDIR)/../..):/workspace" \
-		--workdir /workspace/cs2-server-plugin/cs2-server-plugin \
+		--workdir /workspace/plugin/cs2-server-plugin \
 		$(SNIPER_SDK_IMAGE) \
-		bash -c "apt-get update && apt-get install -y libvulkan-dev && make build DEV_COMMANDS=$(DEV_COMMANDS) && chown $(shell id -u):$(shell id -g) ../../static/cs2/$(TARGET) ../../static/cs2/$(VULKAN_LAYER_TARGET)"
+		bash -c "apt-get update && apt-get install -y libvulkan-dev && make build OBJ_DIR=obj-sniper DEV_COMMANDS=$(DEV_COMMANDS) && chown -R $(shell id -u):$(shell id -g) obj-sniper ../../static/cs2"

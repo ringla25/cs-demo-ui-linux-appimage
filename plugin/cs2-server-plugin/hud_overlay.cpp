@@ -1,8 +1,13 @@
 #include "hud_overlay.h"
 
+#ifdef _WIN32
 #include <windows.h>
 // After windows.h, which it needs.
 #include <shellapi.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 
 #include <atomic>
 #include <cmath>
@@ -200,6 +205,24 @@ static void SetTimeScale(float timeScale) {
     ApplyPlaybackAction(action);
 }
 
+#ifndef _WIN32
+extern char** environ;
+
+// The game runs in Steam's runtime container: xdg-open there hands the link to the desktop's browser.
+static void OpenCreditLink() {
+    char program[] = "xdg-open";
+    char link[] = "https://www.youtube.com/@HOUNGOUNGAGNE69";
+    char* arguments[] = {program, link, nullptr};
+    pid_t pid = 0;
+    int result = posix_spawnp(&pid, program, nullptr, nullptr, arguments, environ);
+    if (result != 0) {
+        Log("HUD: the credit link didn't open, posix_spawnp %d", result);
+        return;
+    }
+    // Reaped on a thread so the game doesn't keep a zombie.
+    std::thread([pid]() { waitpid(pid, nullptr, 0); }).detach();
+}
+#else
 static void OpenCreditLink() {
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     INT_PTR result =
@@ -211,6 +234,7 @@ static void OpenCreditLink() {
         CoUninitialize();
     }
 }
+#endif
 
 static bool DockButtonsPanelIfNear() {
     std::lock_guard<std::mutex> lock(layoutMutex);

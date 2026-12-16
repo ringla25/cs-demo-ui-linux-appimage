@@ -14,7 +14,9 @@
 // https://github.com/libsdl-org/SDL/blob/release-3.2.x/include/SDL3/SDL_messagebox.h
 // https://github.com/libsdl-org/SDL/blob/release-3.2.x/include/SDL3/SDL_mouse.h
 // https://github.com/libsdl-org/SDL/blob/release-3.2.x/include/SDL3/SDL_video.h
+#define SDL_EVENT_QUIT 0x100u
 #define SDL_EVENT_WINDOW_FOCUS_LOST 0x20Fu
+#define SDL_EVENT_WINDOW_CLOSE_REQUESTED 0x210u
 #define SDL_EVENT_KEY_DOWN 0x300u
 #define SDL_EVENT_KEY_UP 0x301u
 #define SDL_EVENT_TEXT_EDITING 0x302u

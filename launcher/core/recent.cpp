@@ -7,6 +7,15 @@
 #include "demo_kind.h"
 #include "win_files.h"
 
+// Windows paths ignore case; Linux paths don't.
+static bool SamePath(const std::wstring& a, const std::wstring& b) {
+#ifdef _WIN32
+    return _wcsicmp(a.c_str(), b.c_str()) == 0;
+#else
+    return a == b;
+#endif
+}
+
 std::vector<std::wstring> ParseRecent(const std::string& text) {
     std::vector<std::wstring> demos;
     size_t start = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
@@ -20,7 +29,7 @@ std::vector<std::wstring> ParseRecent(const std::string& text) {
             std::wstring demo = Widen(line);
             bool isThere = false;
             for (const std::wstring& known : demos) {
-                isThere = isThere || _wcsicmp(known.c_str(), demo.c_str()) == 0;
+                isThere = isThere || SamePath(known, demo);
             }
             if (!isThere && demos.size() < kRecentDemos) {
                 demos.push_back(demo);
@@ -44,7 +53,7 @@ std::string FormatRecent(const std::vector<std::wstring>& demos) {
 
 void AddRecent(std::vector<std::wstring>* demos, const std::wstring& demo, size_t keep) {
     for (size_t i = 0; i < demos->size(); i++) {
-        if (_wcsicmp((*demos)[i].c_str(), demo.c_str()) == 0) {
+        if (SamePath((*demos)[i], demo)) {
             demos->erase(demos->begin() + (ptrdiff_t)i);
             break;
         }

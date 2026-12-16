@@ -25,6 +25,7 @@
 #include "player_controllers.h"
 #include "player_slots.h"
 #include "plugin.h"
+#include "win_files.h"
 
 static HudFollow follow;
 static bool isFollowTargetSeen = false;
@@ -202,7 +203,7 @@ static void StartReview(const std::wstring& path) {
         try {
             HudHistoryFile file;
             HudFileReview review;
-            if (file.Open(path.c_str(), &job->error) && HudReviewFile(file, &review, &job->error)) {
+            if (file.Open(HudPathArg(path), &job->error) && HudReviewFile(file, &review, &job->error)) {
                 job->badShotFileTicks.resize(review.bursts.size());
                 for (size_t player = 0; player < review.bursts.size(); player++) {
                     job->badShotFileTicks[player] =

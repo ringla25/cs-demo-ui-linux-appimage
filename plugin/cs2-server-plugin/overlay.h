@@ -31,6 +31,7 @@ void SetOverlayDrawnInCaptures(bool isDrawn);
 // The cursor can only point at a panel while it is visible, which is when a menu or the demo playback UI is open and
 // the mouse isn't driving the camera.
 bool OverlayIsCursorVisible();
-
-bool OverlayGetCursorPositionInFrame(float* x, float* y);
 #endif
+
+// Where the cursor is in the game's frame. False while it can't point at a panel.
+bool OverlayGetCursorPositionInFrame(float* x, float* y);

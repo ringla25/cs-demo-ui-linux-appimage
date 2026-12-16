@@ -13,10 +13,18 @@
 #include "sdl.h"
 #include "ui/playback_controls.h"
 #include "voice_indicator.h"
+#ifdef HUD_MINIMAL
+#include "hud_convars.h"
+#endif
 
 // The plugin draws nothing on Linux: each panel module forwards its state to the Vulkan layer, the only place with a
 // handle on the device the game renders with, see vulkan-layer/.
+#ifdef HUD_MINIMAL
+// cs-demo-ui: the launcher installs the layer in the session folder, see launcher/linux/main.cpp.
+#define VULKAN_LAYER_LIB_PATH "/csgo/cs_demo_ui/vulkan/libcsdm_vulkan_layer.so"
+#else
 #define VULKAN_LAYER_LIB_PATH "/csgo/csdm/vulkan/libcsdm_vulkan_layer.so"
+#endif
 
 static void* layerLib = NULL;
 
@@ -215,6 +223,26 @@ static bool IsMouseUsable(SdlWindowId windowId) {
     return window == NULL || !sdlGetWindowRelativeMouseMode(window);
 }
 
+// The last place the cursor was seen over the game, for the HUD's hover and hit tests (OverlayGetCursorPositionInFrame).
+static std::atomic<bool> isCursorKnown{false};
+static std::atomic<float> cursorX{0.f};
+static std::atomic<float> cursorY{0.f};
+
+static void NoteCursor(SdlWindowId windowId, float x, float y) {
+    cursorX = x;
+    cursorY = y;
+    isCursorKnown = IsMouseUsable(windowId);
+}
+
+bool OverlayGetCursorPositionInFrame(float* x, float* y) {
+    if (!isCursorKnown) {
+        return false;
+    }
+    *x = cursorX;
+    *y = cursorY;
+    return true;
+}
+
 static bool ForwardToGame(SdlEvent* event) {
     return originalSdlEventFilter == NULL || originalSdlEventFilter(originalSdlEventFilterUserData, event);
 }
@@ -319,6 +347,13 @@ static void FeedRightButton(const SdlEvent* event, int isDown) {
 static bool CsdmSdlEventFilter(void* userData, SdlEvent* event) {
     (void)userData;
 
+#ifdef HUD_MINIMAL
+    // cs-demo-ui: CS2 saves its convars as the window closes, before the plugin's Shutdown runs.
+    if (event != NULL && (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)) {
+        HudRestoreSpectatingConVarsAtQuit();
+    }
+#endif
+
     if (event == NULL || !IsAnyPanelVisible()) {
         if (isPressCaptured) {
             // The panels were hidden mid-press. The game gets the release, so the capture ends here.
@@ -332,6 +367,7 @@ static bool CsdmSdlEventFilter(void* userData, SdlEvent* event) {
 
     switch (event->type) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            NoteCursor(event->button.windowId, event->button.x, event->button.y);
             if (event->button.button != SDL_BUTTON_LEFT) {
                 FeedRightButton(event, 1);
                 // Right and middle clicks over a panel are kept from the game too.
@@ -358,6 +394,7 @@ static bool CsdmSdlEventFilter(void* userData, SdlEvent* event) {
             break;
 
         case SDL_EVENT_MOUSE_MOTION: {
+            NoteCursor(event->motion.windowId, event->motion.x, event->motion.y);
             bool isLeftButtonHeld = (event->motion.state & SDL_BUTTON_LMASK) != 0;
             if (ButtonsOverlayHandleMouseMove(event->motion.x, event->motion.y, isLeftButtonHeld)) {
                 return false;
@@ -379,6 +416,7 @@ static bool CsdmSdlEventFilter(void* userData, SdlEvent* event) {
         }
 
         case SDL_EVENT_MOUSE_BUTTON_UP:
+            NoteCursor(event->button.windowId, event->button.x, event->button.y);
             if (event->button.button != SDL_BUTTON_LEFT) {
                 FeedRightButton(event, 0);
                 if (IsMouseOnAnyPanel(event->button.windowId, event->button.x, event->button.y)) {
@@ -401,6 +439,11 @@ static bool CsdmSdlEventFilter(void* userData, SdlEvent* event) {
             break;
 
         case SDL_EVENT_MOUSE_WHEEL:
+            NoteCursor(event->wheel.windowId, event->wheel.mouseX, event->wheel.mouseY);
+            if (IsMouseUsable(event->wheel.windowId) &&
+                ButtonsOverlayHandleMouseWheel(event->wheel.mouseX, event->wheel.mouseY, event->wheel.y)) {
+                return false;
+            }
             if (IsMouseOnAnyPanel(event->wheel.windowId, event->wheel.mouseX, event->wheel.mouseY)) {
                 return false;
             }
@@ -436,6 +479,7 @@ static bool CsdmSdlEventFilter(void* userData, SdlEvent* event) {
             break;
 
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            isCursorKnown = false;
             if (layerFocusLost != NULL) {
                 layerFocusLost();
             }

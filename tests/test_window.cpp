@@ -173,6 +173,7 @@ TEST_CASE("window: refusals, stops and what's left behind") {
     CHECK(OutcomeRows(failed, "CS2", false)[0].text == "Stopped with an error: see Details.");
 }
 
+#ifdef _WIN32
 TEST_CASE("window: recent demos, newest first, once each") {
     std::vector<std::wstring> demos = ParseRecent(
         "\xEF\xBB\xBF"
@@ -181,6 +182,16 @@ TEST_CASE("window: recent demos, newest first, once each") {
     CHECK(demos[0] == L"C:\\a.dem");
     AddRecent(&demos, L"C:\\B.dem");
     CHECK(demos == std::vector<std::wstring>{L"C:\\B.dem", L"C:\\a.dem"});
+#else
+TEST_CASE("window: recent demos, newest first, once each (Linux paths keep their case)") {
+    std::vector<std::wstring> demos = ParseRecent(
+        "\xEF\xBB\xBF"
+        "/d/a.dem\r\n/d/b.dem\n\n/d/a.dem\n/d/A.dem\n");
+    REQUIRE(demos.size() == 3);
+    CHECK(demos[0] == L"/d/a.dem");
+    AddRecent(&demos, L"/d/b.dem");
+    CHECK(demos == std::vector<std::wstring>{L"/d/b.dem", L"/d/a.dem", L"/d/A.dem"});
+#endif
     for (int i = 0; i < 8; i++) {
         AddRecent(&demos, L"C:\\" + std::to_wstring(i) + L".dem");
     }

@@ -1,5 +1,6 @@
 #include "window_ui.h"
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -7,6 +8,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#endif
 
 #include <string>
 
@@ -48,6 +54,7 @@ static void Drawn(const char* kind, const std::string& text) {
     }
 }
 
+#ifdef _WIN32
 static bool FindEmbeddedFont(int id, void** data, int* size) {
     HMODULE module = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -83,6 +90,61 @@ static void ReadWindowsFont(const wchar_t* name, std::string* bytes) {
     }
     CloseHandle(file);
 }
+#else
+// Linux: the fonts are built in with .incbin (HUD_FONTS_DIR from the Makefile), as in the plugin.
+#define HUD_STRINGIFY2(x) #x
+#define HUD_STRINGIFY(x) HUD_STRINGIFY2(x)
+#define HUD_EMBED_FONT(symbol, file)                                                 \
+    __asm__(                                                                         \
+        ".section .rodata\n"                                                         \
+        ".balign 16\n"                                                               \
+        ".local " #symbol "\n" #symbol                                               \
+        ":\n"                                                                        \
+        ".incbin \"" HUD_STRINGIFY(HUD_FONTS_DIR) "/" file                           \
+                                                  "\"\n"                             \
+                                                  ".local " #symbol "_end\n" #symbol \
+                                                  "_end:\n"                          \
+                                                  ".previous\n");                    \
+    extern "C" const unsigned char symbol[];                                         \
+    extern "C" const unsigned char symbol##_end[];
+
+HUD_EMBED_FONT(windowFontBold, "SairaSemiCondensed-Bold.ttf")
+HUD_EMBED_FONT(windowFontSemiBold, "SairaSemiCondensed-SemiBold.ttf")
+
+static bool FindEmbeddedFont(int id, void** data, int* size) {
+    const unsigned char* start = id == IDR_HUD_FONT_BOLD ? windowFontBold : windowFontSemiBold;
+    const unsigned char* end = id == IDR_HUD_FONT_BOLD ? windowFontBold_end : windowFontSemiBold_end;
+    *data = (void*)start;
+    *size = (int)(end - start);
+    return *size > 0;
+}
+
+// The file fontconfig picks for a pattern, for the glyphs Saira lacks (Cyrillic, CJK, symbols).
+static void ReadSystemFont(const char* pattern, std::string* bytes) {
+    std::string command = std::string("fc-match -f '%{file}' '") + pattern + "' 2>/dev/null";
+    FILE* pipe = popen(command.c_str(), "r");
+    if (pipe == nullptr) {
+        return;
+    }
+    std::string path;
+    char buffer[512];
+    size_t read;
+    while ((read = fread(buffer, 1, sizeof(buffer), pipe)) > 0) {
+        path.append(buffer, read);
+    }
+    pclose(pipe);
+    std::ifstream file(path, std::ios::binary);
+    if (path.empty() || !file) {
+        return;
+    }
+    std::stringstream content;
+    content << file.rdbuf();
+    *bytes = content.str();
+    if (bytes->size() > (64u << 20)) {
+        bytes->clear();
+    }
+}
+#endif
 
 static ImFont* LoadFace(int id) {
     void* data = nullptr;
@@ -105,9 +167,15 @@ static ImFont* LoadFace(int id) {
 }
 
 void SetUpWindowFonts() {
+#ifdef _WIN32
     ReadWindowsFont(L"segoeui.ttf", &g_segoe);
     ReadWindowsFont(L"msyh.ttc", &g_yahei);
     ReadWindowsFont(L"seguisym.ttf", &g_symbol);
+#else
+    ReadSystemFont("sans-serif", &g_segoe);
+    ReadSystemFont("sans-serif:lang=zh-cn", &g_yahei);
+    ReadSystemFont("Noto Sans Symbols 2", &g_symbol);
+#endif
     g_semiBold = LoadFace(IDR_HUD_FONT_SEMIBOLD);
     g_bold = LoadFace(IDR_HUD_FONT_BOLD);
     if (g_semiBold == nullptr) {

@@ -20,3 +20,7 @@ __pycache__/
 
 # The report page's WebAssembly, built by tools/webreport/build.mjs.
 site/public/report/
+/tests/tests
+/launcher/linux/hud-launcher
+/launcher/window/cs-demo-ui
+/tests/*.hudhist
