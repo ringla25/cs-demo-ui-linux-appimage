@@ -46,6 +46,8 @@ LauncherConfig ParseLauncherConfig(const std::string& text) {
             config.player = value;
         } else if (key == "recordings") {
             config.recordings = value;
+        } else if (key == "steam_options") {
+            config.steamOptions = value;
         }
     }
     return config;
@@ -107,4 +109,22 @@ std::string LinuxRecordingsFolder(const std::string& configured, const std::stri
         }
     }
     return videos + "/cs-demo-ui";
+}
+
+std::vector<std::string> WithSteamLaunchOptions(const std::string& options, const std::vector<std::string>& command) {
+    std::string script = Trim(options);
+    if (script.empty()) {
+        return command;
+    }
+    constexpr const char kCommand[] = "%command%";
+    size_t at = script.find(kCommand);
+    if (at == std::string::npos) {
+        script = "\"$@\" " + script;
+    }
+    for (; at != std::string::npos; at = script.find(kCommand, at)) {
+        script.replace(at, sizeof(kCommand) - 1, "\"$@\"");
+    }
+    std::vector<std::string> wrapped = {"/bin/sh", "-c", script, "sh"};
+    wrapped.insert(wrapped.end(), command.begin(), command.end());
+    return wrapped;
 }

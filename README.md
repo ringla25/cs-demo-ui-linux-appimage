@@ -1,7 +1,10 @@
-# cs-demo-ui-linux
+# cs-demo-ui-linux-appimage
 
-A Linux port of [cs-demo-ui](https://github.com/kauffinger/cs-demo-ui) by kauffinger, for the native Linux version of
-CS2. It plays a CS2 demo with cs-demo-ui's panel, which shows how fast the player you watch is moving, whether they
+[cs-demo-ui](https://github.com/kauffinger/cs-demo-ui) by kauffinger for the native Linux version of CS2, as **one
+file**. Download the AppImage, make it executable, open it: if CS2 is installed through Steam, nothing else is needed.
+No install script, no build, no packages to add, no root.
+
+It plays a CS2 demo with cs-demo-ui's panel, which shows how fast the player you watch is moving, whether they
 were slow enough to shoot accurately, and how each shot was timed against their counter-strafe. When CS2 closes, it
 scores their first shots.
 
@@ -11,8 +14,21 @@ The panel, the window and the summary are the original's. What is different on L
 [Differences from the original](#differences-from-the-original). On Windows, use the original:
 [kauffinger/cs-demo-ui releases](https://github.com/kauffinger/cs-demo-ui/releases/latest).
 
-**[Download the AppImage](https://github.com/ringla25/cs-demo-ui-linux/releases/latest/download/cs-demo-ui-x86_64.AppImage)**
-· [All releases](https://github.com/ringla25/cs-demo-ui-linux/releases) ·
+## Why an AppImage
+
+- **One file does everything:** the window, the panel's plugin and Vulkan layer, the demo reader and the terminal
+  commands are all inside `cs-demo-ui-x86_64.AppImage`.
+- **Runs on any distribution CS2 runs on:** it carries its own libraries and needs only what CS2 itself needs
+  (glibc 2.31 or newer, the graphics driver).
+- **Portable:** keep it in your home folder, on another drive or a USB stick. Move it and open it once: the menu
+  entry, the `.dem` association and the commands follow it. `--uninstall`, then delete it, and nothing of the
+  program is left.
+- **Your CS2 setup is kept:** the launch options you set for CS2 in Steam (`gamescope`, `gamemoderun`, MangoHud,
+  `-vulkan`, …) are used, as when Steam starts CS2.
+- **Updates are a download:** replace the file.
+
+**[Download the AppImage](https://github.com/ringla25/cs-demo-ui-linux-appimage/releases/latest/download/cs-demo-ui-x86_64.AppImage)**
+· [All releases](https://github.com/ringla25/cs-demo-ui-linux-appimage/releases) ·
 [Guide to the panel](docs/how-to-use.md#read-the-panel) (written for Windows; the panel is the same)
 
 ## What you need
@@ -23,13 +39,13 @@ The panel, the window and the summary are the original's. What is different on L
 - A CS2 demo (`.dem`): from your match history (CS2 saves those in its `replays` folder), FACEIT, HLTV or anywhere
   else. Unpack it first if it came as `.zip`, `.rar`, `.gz` or similar.
 
-Nothing else: the AppImage carries its own libraries and runs on any distribution CS2 runs on. cs-demo-ui never
+Nothing else. cs-demo-ui never
 asks for your Steam password, root, or to turn anything off; something that does isn't this tool.
 
 ## Install
 
 1. Download
-   [`cs-demo-ui-x86_64.AppImage`](https://github.com/ringla25/cs-demo-ui-linux/releases/latest/download/cs-demo-ui-x86_64.AppImage)
+   [`cs-demo-ui-x86_64.AppImage`](https://github.com/ringla25/cs-demo-ui-linux-appimage/releases/latest/download/cs-demo-ui-x86_64.AppImage)
    and put it where it can stay, e.g. `~/Applications`.
 2. Make it executable: in the file manager, Properties → Permissions → "Is executable"; or in a terminal:
 
@@ -53,7 +69,7 @@ That's all. Double-click the AppImage, or open **cs-demo-ui** from the app menu.
 - **If it doesn't start:** AppImages need FUSE (`fusermount`), which almost every desktop has. Without it, run it as
   `cs-demo-ui-x86_64.AppImage --appimage-extract-and-run`, or install `fuse3` (or `fuse` on older distributions).
 - **Check the download:** `SHA256SUMS.txt` on the release page has its SHA-256 (`sha256sum -c SHA256SUMS.txt`), and
-  `gh attestation verify cs-demo-ui-x86_64.AppImage -R ringla25/cs-demo-ui-linux` shows it was built by this
+  `gh attestation verify cs-demo-ui-x86_64.AppImage -R ringla25/cs-demo-ui-linux-appimage` shows it was built by this
   repository's [release workflow](.github/workflows/release-linux.yml).
 
 ## Watch a demo
@@ -68,6 +84,11 @@ That's all. Double-click the AppImage, or open **cs-demo-ui** from the app menu.
 The camera follows you when you played in the demo; **Camera follows** at the bottom of the window picks another
 player or none. While CS2 runs, closing the window only minimizes it: it is still needed to clean up when CS2 closes.
 
+CS2 starts with the launch options you set for it in Steam (Properties → General), as Steam would start it:
+`%command%` stands for the game, so wrappers such as `gamescope -- %command%` or `gamemoderun %command%` work, and
+options without it go to CS2. The window and `hud-launcher` say which ones they used. `hud-launcher --no-steam-options`,
+or `steam_options = off` in `~/.config/cs-demo-ui/hud-launcher.ini`, leaves them out.
+
 **VAC is off while you watch.** CS2 loads the panel only in `-insecure` mode, so cs-demo-ui starts it that way. In
 that mode you can't join VAC-secured servers: to play, close CS2 and start it from Steam as usual.
 
@@ -80,8 +101,8 @@ cs-demo-ui doesn't change CS2's files for good, and needs no root:
 
 1. It finds CS2 through Steam's library list, and adds a folder, `game/csgo/cs_demo_ui`, and one line in
    `game/csgo/gameinfo.gi` that loads the panel's plugin from it.
-2. It starts CS2 through the Steam Linux Runtime, as Steam does, with `-insecure` and the demo. The panel is drawn by
-   a Vulkan layer that only this CS2 start enables.
+2. It starts CS2 through the Steam Linux Runtime, as Steam does, with your Steam launch options, `-insecure` and the
+   demo. The panel is drawn by a Vulkan layer that only this CS2 start enables (not a wrapper such as gamescope).
 3. While CS2 runs, `hud-history` reads the whole demo, for the steps between duels and the graph after a jump.
 4. When CS2 closes, it removes the line and the folder, moves any `startmovie` recordings to your Videos folder, and
    scores the demo.
@@ -102,18 +123,21 @@ from CS2** in the window's ⋯ menu.
 | Window | Win32 | SDL3 and OpenGL, the same drawing code |
 | Your data | `%LOCALAPPDATA%\cs-demo-ui` | `~/.local/state/cs-demo-ui` |
 | Recordings | `Videos\cs-demo-ui` | `cs-demo-ui` in your Videos folder (the one your desktop names) |
+| Steam launch options | Not used | Used, wrappers included (`--no-steam-options` leaves them out) |
 
 The Windows-only parts of the original's guide (Smart App Control, `.exe` signatures, CS:GO) don't apply here.
 
 ## What it keeps
 
 - `~/.local/state/cs-demo-ui`: `progress.csv` (one row per demo and player: the scores over time), recent demos, the
-  camera choice, and the last few `hud-history` files. **Open data folder** in the ⋯ menu opens it.
+  camera choice, the last few `hud-history` files, and `game.log`, what CS2 printed the last time the window started
+  it. **Open data folder** in the ⋯ menu opens it.
 - `cs-demo-ui` in your Videos folder: `startmovie` recordings.
 - In CS2's folder: `game/csgo/cfg/csdm_settings.json` (the panel's settings, which **Panel settings** opens) and the
   plugin's log, `game/bin/linuxsteamrt64/csdm.log`. Neither loads anything.
 - `~/.config/cs-demo-ui/hud-launcher.ini`, if you make one: `game = <CS2 folder>` when Steam can't find CS2,
-  `player = off` or a SteamID64 for the camera, `recordings = <folder>` for the recordings.
+  `player = off` or a SteamID64 for the camera, `recordings = <folder>` for the recordings, `steam_options = off`
+  to leave out your Steam launch options.
 
 ## From a terminal
 
@@ -138,11 +162,13 @@ open while CS2 runs: it cleans up when CS2 closes. Options after `--` go to CS2.
 | "Waiting for CS2 to close" | Close CS2: cs-demo-ui has to start it itself. |
 | "isn't a CS2 demo" | Unpack the file first, or it is a CS:GO demo (not supported on Linux). |
 | CS Demo Manager's plugin is in CS2 | Close CS2 from CS Demo Manager, which removes its plugin, then try again. |
-| CS2 starts but there's no panel | Look in `game/bin/linuxsteamrt64/csdm.log` and `csdm-vulkan.log` in CS2's folder, and open an issue with them. |
+| "The plugin didn't start" or "the panel wasn't drawn" | The message names the log to read: `csdm.log` (the plugin), `csdm-vulkan.log` (the Vulkan layer) or `game.log` (what CS2 printed). Open an issue with it. |
+| CS2 doesn't start, or starts oddly | Try `hud-launcher --no-steam-options match.dem`: one of your Steam launch options may not work outside Steam. |
+| "another cs-demo-ui session is running" | One session at a time: close the CS2 the other one started. |
 | "CS2 isn't installed in any Steam library" | Put `game = /path/to/Counter-Strike Global Offensive` in `~/.config/cs-demo-ui/hud-launcher.ini`. |
 | The panel stays in CS2 after a crash | ⋯ → **Remove the HUD from CS2**, or `--launcher --restore`. |
 
-Problems with the port: [issues](https://github.com/ringla25/cs-demo-ui-linux/issues). Problems that also happen on
+Problems with the port: [issues](https://github.com/ringla25/cs-demo-ui-linux-appimage/issues). Problems that also happen on
 Windows belong to the [original](https://github.com/kauffinger/cs-demo-ui/issues).
 
 ## Build it yourself
@@ -159,8 +185,8 @@ sudo zypper install gcc-c++ make git go SDL3-devel vulkan-headers pkgconf-pkg-co
 Then:
 
 ```bash
-git clone https://github.com/ringla25/cs-demo-ui-linux.git
-cd cs-demo-ui-linux
+git clone https://github.com/ringla25/cs-demo-ui-linux-appimage.git
+cd cs-demo-ui-linux-appimage
 tools/build-linux.sh --install
 ```
 

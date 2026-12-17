@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -29,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include "command_line.h"
 #include "config.h"
 #include "demo_kind.h"
 #include "events.h"
@@ -302,6 +304,7 @@ struct GamePaths {
     std::string manifestFolder;
     std::string script;  // root/game/cs2.sh
     std::string log;
+    std::string layerLog;
 };
 
 GamePaths MakeGamePaths(const std::string& root) {
@@ -315,6 +318,7 @@ GamePaths MakeGamePaths(const std::string& root) {
     paths.manifestFolder = paths.layerFolder + "/implicit_layer.d";
     paths.script = root + "/game/cs2.sh";
     paths.log = root + "/game/bin/linuxsteamrt64/" + kHudLogFile;
+    paths.layerLog = root + "/game/bin/linuxsteamrt64/csdm-vulkan.log";
     return paths;
 }
 
@@ -426,6 +430,25 @@ uint32_t ActiveSteamAccount() {
     }
     const VdfNode* autoLogin = FindVdfPath(root, {"Registry", "HKCU", "Software", "Valve", "Steam", "AutoLoginUser"});
     return LoginUsersAccount(autoLogin != nullptr ? autoLogin->value : "");
+}
+
+// The launch options set for CS2 in Steam (Properties > General), as localconfig.vdf has them.
+std::string SteamLaunchOptions(uint32_t account) {
+    if (account == 0) {
+        return "";
+    }
+    for (const std::string& steam : SteamFolders()) {
+        std::string text, error;
+        VdfNode root;
+        if (!ReadFile(steam + "/userdata/" + std::to_string(account) + "/config/localconfig.vdf", &text) ||
+            !ParseVdf(text, &root, &error)) {
+            continue;
+        }
+        const VdfNode* options = FindVdfPath(
+            root, {"UserLocalConfigStore", "Software", "Valve", "Steam", "apps", kCs2AppId, "LaunchOptions"});
+        return options != nullptr && !options->isBlock ? Trim(options->value) : "";
+    }
+    return "";
 }
 
 // --- Session install and restore --------------------------------------------------------------------------------
@@ -645,7 +668,10 @@ bool InstallSession(const GamePaths& paths, const std::string& sourceFolder, std
 
 // --- hud-history: the whole demo read ahead, and repaired copies -----------------------------------------------
 
-int RunAndWait(const std::vector<std::string>& arguments, bool isLowPriority, pid_t* running = nullptr) {
+// output: where the program's output goes when the window runs hud-launcher (else the terminal). /dev/null if
+// empty.
+int RunAndWait(const std::vector<std::string>& arguments, bool isLowPriority, pid_t* running = nullptr,
+               const std::string& output = "") {
     std::vector<char*> argv;
     for (const std::string& argument : arguments) {
         argv.push_back(const_cast<char*>(argument.c_str()));
@@ -656,7 +682,8 @@ int RunAndWait(const std::vector<std::string>& arguments, bool isLowPriority, pi
     posix_spawn_file_actions_init(&files);
     posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
     if (isEvents) {
-        posix_spawn_file_actions_addopen(&files, 1, "/dev/null", O_WRONLY, 0);
+        posix_spawn_file_actions_addopen(&files, 1, output.empty() ? "/dev/null" : output.c_str(),
+                                         O_WRONLY | O_CREAT | O_TRUNC, 0600);
         posix_spawn_file_actions_adddup2(&files, 1, 2);
     }
     int spawned = posix_spawn(&pid, argv[0], &files, nullptr, argv.data(), environ);
@@ -905,6 +932,7 @@ struct Options {
     bool hasPlayer = false;
     bool events = false;
     bool wait = false;
+    bool noSteamOptions = false;
     std::vector<std::string> extra;
     std::string error;
 };
@@ -921,13 +949,16 @@ void PrintUsage() {
         "  --game <folder>  The CS2 folder (\"Counter-Strike Global Offensive\"). Default: found through Steam.\n"
         "  --player <who>   The player the camera follows: auto (the Steam account signed in, the default), off,\n"
         "                   or a SteamID64.\n"
+        "  --no-steam-options\n"
+        "                   Leave out the launch options set for CS2 in Steam. By default they're used, so\n"
+        "                   wrappers such as gamescope or gamemoderun (%%command%%) work.\n"
         "  --wait           Wait for Steam to start or CS2 to close instead of refusing.\n"
         "  --events         For the window: each line tagged with its kind; stdin takes stop.\n"
         "  -- <options>     Passed to CS2, e.g. -- -sw -width 1600 -height 900.\n"
         "\n"
         "  --game-folder    Print the CS2 folder and exit.\n"
         "\n"
-        "Defaults can go in %s/hud-launcher.ini (game, player, recordings).\n"
+        "Defaults can go in %s/hud-launcher.ini (game, player, recordings, steam_options = off).\n"
         "Recordings made with startmovie are moved to Videos/cs-demo-ui when CS2 closes (\"recordings\" in the .ini\n"
         "changes the folder).\n"
         "Steam must be running. CS2 runs with -insecure: VAC servers can't be joined until it's started from Steam.\n",
@@ -954,6 +985,8 @@ Options ParseOptions(int argc, char** argv) {
             options.mode = Options::Mode::GameFolder;
         } else if (argument == "--events") {
             options.events = true;
+        } else if (argument == "--no-steam-options") {
+            options.noSteamOptions = true;
         } else if (argument == "--wait") {
             options.wait = true;
         } else if (argument == "--game") {
@@ -1008,6 +1041,7 @@ struct LogTail {
     ino_t inode = 0;
     off_t offset = 0;
     HudLogWatch watch;
+    bool sawHud = false;
 };
 
 void StartLogTail(LogTail* tail, const std::string& path) {
@@ -1037,6 +1071,7 @@ void PollLogTail(LogTail* tail) {
             }
             tail->offset += read;
             for (const EventLine& sentence : tail->watch.Feed(std::string(buffer, (size_t)read))) {
+                tail->sawHud = tail->sawHud || sentence.kind == kEventHud;
                 SayAs(sentence.kind.c_str(), sentence.text);
             }
         }
@@ -1060,6 +1095,25 @@ bool WaitWhile(const Check& check) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
     }
     return true;
+}
+
+// One session at a time: two would both change gameinfo.gi. The lock is held until hud-launcher exits.
+bool LockSession() {
+    std::string error;
+    if (!MakeFolders(DataFolder(), &error)) {
+        return true;
+    }
+    int file = open((DataFolder() + "/session.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    return file < 0 || flock(file, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK;
+}
+
+// Whether the Vulkan layer set up its drawing since the log had `from` bytes. The layer appends to its log.
+bool LayerDrew(const std::string& layerLog, off_t from) {
+    std::string text;
+    if (!ReadFile(layerLog, &text)) {
+        return false;
+    }
+    return text.find("Overlay initialized", (size_t)from <= text.size() ? (size_t)from : 0) != std::string::npos;
 }
 
 int OpenSettings(const GamePaths& paths) {
@@ -1129,6 +1183,10 @@ int Run(int argc, char** argv) {
     if (options.mode == Options::Mode::GameFolder) {
         printf("%s\n", paths.root.c_str());
         return 0;
+    }
+    if (!LockSession()) {
+        SayError("another cs-demo-ui session is running. Close its CS2 first.");
+        return 1;
     }
     if (IsRunning("cs2")) {
         if (!options.wait) {
@@ -1218,10 +1276,17 @@ int Run(int argc, char** argv) {
     SayAs(kEventInstalled, "Added the HUD until the game closes.");
 
     HistoryJob history = StartHistory(demo, tool);
-    std::vector<std::string> arguments = {runtime, "--verb=waitforexitandrun", "--", paths.script, "-insecure",
-                                          "-novid"};
+    // The layer is enabled inside the launch options' wrappers: a Vulkan program such as gamescope would load it too.
+    std::vector<std::string> arguments = {"/usr/bin/env", std::string(kLayerEnable) + "=1",
+                                          runtime,        "--verb=waitforexitandrun",
+                                          "--",           paths.script,
+                                          "-insecure",    "-novid"};
+    std::vector<std::wstring> wideExtra;
+    for (const std::string& option : options.extra) {
+        wideExtra.push_back(Widen(option));
+    }
     // TrueView, which the panel follows, only with a history file, as on Windows.
-    if (!history.file.empty()) {
+    if (!history.file.empty() && !SetsConvar(wideExtra, kDemoPredict)) {
         arguments.push_back("+cl_demo_predict");
         arguments.push_back("2");
     }
@@ -1236,16 +1301,30 @@ int Run(int argc, char** argv) {
     setenv("VK_ADD_IMPLICIT_LAYER_PATH", PrependList(paths.manifestFolder, Env("VK_ADD_IMPLICIT_LAYER_PATH")).c_str(),
            1);
     setenv("XDG_DATA_DIRS", PrependList(paths.session, Env("XDG_DATA_DIRS"), "/usr/local/share:/usr/share").c_str(), 1);
-    setenv(kLayerEnable, "1", 1);
+    // The Steam Linux Runtime's container sees the home folder and Steam's libraries; the demo may be elsewhere.
+    std::string playedFolder = played.substr(0, played.find_last_of('/'));
+    setenv("STEAM_COMPAT_MOUNTS", PrependList(playedFolder, Env("STEAM_COMPAT_MOUNTS")).c_str(), 1);
     setenv(kHudEnvFollowPlayer, follow.steamId != 0 ? std::to_string(follow.steamId).c_str() : "off", 1);
     if (!history.file.empty()) {
         setenv(kHudEnvHistoryFile, history.file.c_str(), 1);
     }
 
+    std::string steamOptions;
+    if (!options.noSteamOptions && Lower(config.steamOptions) != "off") {
+        steamOptions = SteamLaunchOptions(ActiveSteamAccount());
+    }
+    if (!steamOptions.empty()) {
+        Say("With your CS2 launch options from Steam: " + steamOptions + " (--no-steam-options leaves them out).");
+    }
+
     LogTail log;
     StartLogTail(&log, paths.log);
+    struct stat layerLogInfo;
+    off_t layerLogStart = stat(paths.layerLog.c_str(), &layerLogInfo) == 0 ? layerLogInfo.st_size : 0;
+    // From the window, what CS2 prints goes to a file: where a launch problem shows.
+    std::string gameLog = DataFolder() + "/game.log";
     pid_t gamePid = 0;
-    if (RunAndWait(arguments, false, &gamePid) != 0) {
+    if (RunAndWait(WithSteamLaunchOptions(steamOptions, arguments), false, &gamePid, gameLog) != 0) {
         SayError("CS2 didn't start: " + std::string(strerror(errno)));
         StopHistory(&history);
         RestoreFolder(paths);
@@ -1291,6 +1370,13 @@ int Run(int argc, char** argv) {
         SayAs(kEventClean, "CS2 is back to normal.");
     } else {
         code = 2;
+    }
+    std::string printed = isEvents ? ", and what CS2 printed in " + gameLog : "";
+    if (!log.sawHud) {
+        SayAs(kEventWarning, "The plugin didn't start in CS2. Its log: " + paths.log + printed + ".");
+    } else if (!LayerDrew(paths.layerLog, layerLogStart)) {
+        SayAs(kEventWarning,
+              "The panel wasn't drawn: CS2 didn't load the Vulkan layer. Its log: " + paths.layerLog + printed + ".");
     }
     SaySummary(history.file, follow, demo);
     return code;

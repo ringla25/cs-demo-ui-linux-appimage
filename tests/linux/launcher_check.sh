@@ -36,7 +36,7 @@ home="$tmp/home"
 library="$tmp/library"
 game="$library/steamapps/common/Counter-Strike Global Offensive"
 csgo="$game/game/csgo"
-mkdir -p "$home/.local/share/Steam/steamapps" "$csgo" "$game/game/bin/linuxsteamrt64" \
+mkdir -p "$home/.local/share/Steam/steamapps" "$home/.steam" "$csgo" "$game/game/bin/linuxsteamrt64" \
 	"$library/steamapps/common/SteamLinuxRuntime_sniper"
 cat > "$home/.local/share/Steam/steamapps/libraryfolders.vdf" <<EOF
 "libraryfolders"
@@ -77,9 +77,13 @@ report="$here/../../../../../report"
 	done
 	echo "enable: ${ENABLE_CS_DEMO_UI_OVERLAY:-}"
 	echo "follow: ${HUD_FOLLOW_PLAYER:-}"
+	echo "wrapped: ${WRAPPED:-}"
 } > "$report"
 sleep 1
+# The plugin deletes its log when it loads.
+rm -f "$here/bin/linuxsteamrt64/csdm.log"
 echo "First hooked frame" > "$here/bin/linuxsteamrt64/csdm.log"
+echo "Overlay initialized, 1280x720, 3 images" >> "$here/bin/linuxsteamrt64/csdm-vulkan.log"
 mkdir -p "$csgo/cs_demo_ui/movie"
 echo recording > "$csgo/cs_demo_ui/movie/take.mp4"
 sleep 2
@@ -128,6 +132,20 @@ run --events --restore > "$tmp/events" 2>&1 || fail "--restore ended with $?"
 grep -q '^clean' "$tmp/events" || fail "--restore: $(cat "$tmp/events")"
 [ ! -e "$csgo/cs_demo_ui" ] || fail "--restore left cs_demo_ui"
 [ -f "$home/Videos/cs-demo-ui/take (2).mp4" ] || fail "--restore didn't keep the second recording apart"
+
+echo "== the launch options set in Steam"
+mkdir -p "$home/.local/share/Steam/userdata/1/config"
+printf '"Registry"\n{\n"HKCU"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n"ActiveProcess"\n{\n"ActiveUser"\t"1"\n}\n}\n}\n}\n}\n}\n' \
+	> "$home/.steam/registry.vdf"
+printf '"UserLocalConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n"apps"\n{\n"730"\n{\n"LaunchOptions"\t"WRAPPED=yes %%command%% -extra"\n}\n}\n}\n}\n}\n}\n' \
+	> "$home/.local/share/Steam/userdata/1/config/localconfig.vdf"
+run --events "$tmp/match.dem" > "$tmp/events" 2>&1 || fail "the session with launch options ended with $?"
+grep -q '^args: -insecure -novid +playdemo .*/match.dem -extra$' "$tmp/report" || fail "with launch options: $(head -1 "$tmp/report")"
+grep -q '^wrapped: yes' "$tmp/report" || fail "the launch options' wrapper didn't run"
+grep -q '^enable: 1' "$tmp/report" || fail "the layer isn't enabled inside the wrapper"
+grep -q '^warning' "$tmp/events" && fail "warnings: $(grep '^warning' "$tmp/events")"
+run --events --no-steam-options "$tmp/match.dem" > "$tmp/events" 2>&1 || fail "--no-steam-options ended with $?"
+grep -q '^wrapped: $' "$tmp/report" || fail "--no-steam-options still used them"
 
 echo "== refusals"
 run --events "$tmp/notes.dem" > "$tmp/events" 2>&1 && fail "a file that isn't a demo was played"

@@ -10,6 +10,7 @@ PLUGIN = ../../plugin/cs2-server-plugin
 INCLUDE_DIRS = -I../core -I../../shared -I$(PLUGIN)
 
 SRC_FILES = main.cpp \
+			../core/command_line.cpp \
 			../core/config.cpp \
 			../core/events.cpp \
 			../core/status.cpp \

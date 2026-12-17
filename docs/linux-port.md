@@ -36,6 +36,11 @@ it with `SHA256SUMS.txt` and a build attestation.
   installs `game/csgo/cs_demo_ui/` (plugin, layer and its manifest) and one line in `gameinfo.gi`. It starts CS2
   through `SteamLinuxRuntime_sniper/_v2-entry-point` with `-insecure`, with the variables that make the Vulkan loader
   enable the layer (as CS Demo Manager does), waits for CS2 to close, removes everything and prints the summary.
+  The Steam launch options for CS2 (`localconfig.vdf`) wrap that command through `/bin/sh`, `%command%` as in Steam;
+  the layer's enable variable is set inside them with `env`, so a Vulkan wrapper such as gamescope doesn't load it.
+  The demo's folder goes in `STEAM_COMPAT_MOUNTS`. A `flock` on `session.lock` keeps sessions to one. After CS2
+  closes it warns when the plugin's log never showed a frame, or the layer's log no `Overlay initialized`; from the
+  window, CS2's output is in `game.log`.
   State lives in `$XDG_STATE_HOME/cs-demo-ui` (`~/.local/state/cs-demo-ui`), settings in
   `~/.config/cs-demo-ui/hud-launcher.ini`.
 - **Runtime.** CS2 runs in Steam's sniper container. Its libraries are sniper's (glibc 2.31) unless the host has

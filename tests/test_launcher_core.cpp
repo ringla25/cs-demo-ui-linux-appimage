@@ -215,6 +215,21 @@ TEST_CASE("Linux recordings folder") {
     CHECK(LinuxRecordingsFolder("", "/home/a", "XDG_VIDEOS_DIR=\"video\"\n") == "/home/a/Videos/cs-demo-ui");
 }
 
+TEST_CASE("Steam launch options around the command") {
+    std::vector<std::string> command = {"/run/entry", "--", "/cs2.sh", "+playdemo", "a b.dem"};
+    CHECK(WithSteamLaunchOptions("", command) == command);
+    CHECK(WithSteamLaunchOptions("  ", command) == command);
+    std::vector<std::string> wrapped = WithSteamLaunchOptions("gamemoderun %command% -vulkan", command);
+    REQUIRE(wrapped.size() == 4 + command.size());
+    CHECK(wrapped[0] == "/bin/sh");
+    CHECK(wrapped[2] == "gamemoderun \"$@\" -vulkan");
+    CHECK(wrapped[4] == "/run/entry");
+    CHECK(wrapped.back() == "a b.dem");
+    CHECK(WithSteamLaunchOptions("-novid -fullscreen", command)[2] == "\"$@\" -novid -fullscreen");
+    CHECK(WithSteamLaunchOptions("A=1 %command% %command%", command)[2] == "A=1 \"$@\" \"$@\"");
+    CHECK(ParseLauncherConfig("steam_options = off\n").steamOptions == "off");
+}
+
 TEST_CASE("history cache: one file per demo version, the newest few kept") {
     const std::wstring demo = L"C:\\demos\\furia-vs-natus-vincere-m1-ancient.dem";
     const std::string reader = "2989ded44360a1f1108d529cb1ed5396f2942e51092227be776047985ea70103";
